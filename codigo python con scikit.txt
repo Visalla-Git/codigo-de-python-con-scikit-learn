@@ -116,3 +116,6 @@ def iniciar_deteccion():
 
 if _name_ == "_main_":
     iniciar_deteccion()
+
+
+Codigo modificado

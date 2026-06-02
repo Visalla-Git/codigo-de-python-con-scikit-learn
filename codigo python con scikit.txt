@@ -1,0 +1,118 @@
+import serial
+import time
+import numpy as np
+import pandas as pd
+import joblib
+import warnings
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.preprocessing import StandardScaler
+
+warnings.filterwarnings("ignore")
+
+# ==================== CONFIGURACIÓN ====================
+SERIAL_PORT = 'COM3'  # Cambia si es necesario
+BAUD_RATE = 9600
+
+
+def entrenar_modelo():
+    try:
+        df = pd.read_csv('dataset_gsr.csv')
+        print(f"✅ Dataset cargado: {len(df)} muestras")
+
+        # Si el dataset viejo no tiene 'resistance', lo creamos de nuevo
+        if 'resistance' not in df.columns:
+            print("🔄 Dataset antiguo detectado. Creando uno nuevo con resistance...")
+            data = {
+                'gsr': [380, 450, 520, 580, 630, 700, 760, 820, 880, 930, 980],
+                'resistance': [12000, 18000, 25000, 32000, 40000, 52000, 65000, 80000, 95000, 120000, 150000],
+                'estado': ['relajado', 'relajado', 'relajado', 'normal', 'normal', 'normal',
+                           'estresado', 'estresado', 'estresado', 'estresado', 'estresado']
+            }
+            df = pd.DataFrame(data)
+            df.to_csv('dataset_gsr.csv', index=False)
+            print("✅ Nuevo dataset creado")
+
+    except FileNotFoundError:
+        print("Creando dataset inicial...")
+        data = {
+            'gsr': [380, 450, 520, 580, 630, 700, 760, 820, 880, 930, 980],
+            'resistance': [12000, 18000, 25000, 32000, 40000, 52000, 65000, 80000, 95000, 120000, 150000],
+            'estado': ['relajado', 'relajado', 'relajado', 'normal', 'normal', 'normal',
+                       'estresado', 'estresado', 'estresado', 'estresado', 'estresado']
+        }
+        df = pd.DataFrame(data)
+        df.to_csv('dataset_gsr.csv', index=False)
+
+    X = df[['gsr', 'resistance']]
+    y = df['estado']
+
+    scaler = StandardScaler()
+    X_scaled = scaler.fit_transform(X)
+
+    modelo = RandomForestClassifier(n_estimators=150, random_state=42)
+    modelo.fit(X_scaled, y)
+
+    joblib.dump(modelo, 'modelo_gsr.pkl')
+    joblib.dump(scaler, 'scaler_gsr.pkl')
+    print("✅ Modelo entrenado correctamente\n")
+    return modelo, scaler
+
+
+def iniciar_deteccion():
+    modelo, scaler = entrenar_modelo()
+
+    try:
+        ser = serial.Serial(SERIAL_PORT, BAUD_RATE, timeout=1)
+        time.sleep(2)
+        print("🎯 Sistema GSR + Resistencia INICIADO\n")
+    except Exception as e:
+        print(f"❌ Error: {e}")
+        return
+
+    print("Coloca los sensores en dos dedos...\n")
+
+    while True:
+        try:
+            linea = ser.readline().decode('utf-8').strip()
+
+            if "gsr_average =" in linea:
+                gsr = int(linea.split('=')[1].strip())
+
+                # Leer la siguiente línea (human_resistance)
+                linea2 = ser.readline().decode('utf-8').strip()
+                if "human_resistance=" in linea2:
+                    resistance = int(linea2.split('=')[1].strip())
+
+                    # Detección de contacto
+                    if gsr > 1010 or gsr < 100:
+                        print("⚪ Sin contacto | GSR: 0")
+                        continue
+
+                    # Predicción
+                    datos = np.array([[gsr, resistance]])
+                    datos_escalados = scaler.transform(datos)
+
+                    prediccion = modelo.predict(datos_escalados)[0]
+                    confianza = np.max(modelo.predict_proba(datos_escalados)) * 100
+
+                    if prediccion == "relajado":
+                        emoji = "😌"
+                        color = "🟢"
+                    elif prediccion == "normal":
+                        emoji = "😐"
+                        color = "🟡"
+                    else:
+                        emoji = "😟"
+                        color = "🔴"
+
+                    print(f"{color} GSR: {gsr:4d} | Res: {resistance:6d}Ω | "
+                          f"Estado: {emoji} *{prediccion.upper()}* ({confianza:.1f}%)")
+
+        except:
+            pass
+
+        time.sleep(0.1)
+
+
+if _name_ == "_main_":
+    iniciar_deteccion()
